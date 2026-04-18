@@ -1,0 +1,112 @@
+name: Deploy to Astronomer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  ASTRO_API_TOKEN:    ${{ secrets.ASTRO_API_TOKEN }}
+  ASTRONOMER_WORKSPACE: ${{ secrets.ASTRONOMER_WORKSPACE_ID }}
+
+jobs:
+
+  # ── Test DAGs ──────────────────────────────────────────────────────────────
+  test-dags:
+    name: DAG Integrity Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Airflow + providers
+        run: |
+          pip install apache-airflow==2.8.0 \
+            apache-airflow-providers-snowflake \
+            apache-airflow-providers-http \
+            apache-airflow-providers-amazon \
+            apache-airflow-providers-slack \
+            pytest
+
+      - name: Run DAG integrity tests
+        run: pytest tests/test_dags.py -v --tb=short
+
+  # ── Lint DAG Python files ──────────────────────────────────────────────────
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install linters
+        run: pip install flake8 black isort
+
+      - name: Black check
+        run: black --check dags/
+
+      - name: isort check
+        run: isort --check-only dags/
+
+      - name: Flake8
+        run: flake8 dags/ --max-line-length=120 --extend-ignore=E203,W503
+
+  # ── Validate SODA checks ───────────────────────────────────────────────────
+  validate-soda:
+    name: Validate SODA Check Files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SODA
+        run: pip install soda-core==3.3.3
+
+      - name: Validate SODA check syntax
+        run: |
+          for check_file in soda/checks/*.yml; do
+            echo "Validating: $check_file"
+            soda validate "$check_file" || exit 1
+          done
+
+  # ── Deploy to Astronomer (main branch only) ────────────────────────────────
+  deploy:
+    name: Deploy to Astronomer Cloud
+    runs-on: ubuntu-latest
+    needs: [test-dags, lint, validate-soda]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Astronomer CLI
+        run: |
+          curl -sSL https://install.astronomer.io | sudo bash -s
+
+      - name: Deploy to Astronomer
+        run: |
+          astro deploy \
+            --deployment-id ${{ secrets.ASTRONOMER_DEPLOYMENT_ID }} \
+            --wait \
+            --force
+        env:
+          ASTRO_API_TOKEN: ${{ secrets.ASTRO_API_TOKEN }}
+
+      - name: Notify Slack on deploy
+        if: success()
+        run: |
+          curl -X POST ${{ secrets.SLACK_WEBHOOK_URL }} \
+            -H 'Content-type: application/json' \
+            --data '{
+              "text": ":rocket: *Astronomer Deploy Complete*\nBranch: `main`\nCommit: `${{ github.sha }}`"
+            }'

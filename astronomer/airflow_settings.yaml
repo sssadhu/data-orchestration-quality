@@ -1,0 +1,65 @@
+# astronomer/airflow_settings.yaml
+# ----------------------------------
+# Local development connections and variables.
+# Used by `astro dev start` to pre-configure Airflow.
+# NEVER commit real credentials — use placeholder values here.
+
+airflow:
+  connections:
+    - conn_id:   snowflake_default
+      conn_type: snowflake
+      host:      your_account.snowflakecomputing.com
+      login:     your_user
+      password:  your_password_or_token
+      extra: |
+        {
+          "account": "your_account",
+          "warehouse": "PIPELINE_WH",
+          "database": "ENTERPRISE_DB",
+          "role": "SVC_PIPELINE_ROLE"
+        }
+
+    - conn_id:   slack_alerts
+      conn_type: http
+      host:      https://hooks.slack.com
+      password:  your_slack_webhook_url
+
+    - conn_id:   fhir_api
+      conn_type: http
+      host:      https://fhir.your-healthcare-api.com/r4
+      password:  your_fhir_access_token
+
+    - conn_id:   aws_default
+      conn_type: aws
+      login:     your_aws_access_key
+      password:  your_aws_secret_key
+      extra: |
+        {"region_name": "us-west-2"}
+
+  variables:
+    - variable_name:  ENVIRONMENT
+      variable_value: local
+
+    - variable_name:  SNOWFLAKE_ACCOUNT
+      variable_value: your_account
+
+    - variable_name:  DBT_TARGET
+      variable_value: dev
+
+    - variable_name:  SODA_PROFILES_PATH
+      variable_value: /usr/local/airflow/soda/profiles/soda_profiles.yml
+
+    - variable_name:  CHECKPOINT_BASE
+      variable_value: s3://your-bucket/spark-checkpoints
+
+    - variable_name:  DELTA_CLAIMS_PATH
+      variable_value: s3://your-bucket/delta/claims/
+
+  pools:
+    - pool_name:  snowflake_pool
+      pool_slot:  10
+      pool_description: "Limit concurrent Snowflake queries"
+
+    - pool_name:  fhir_api_pool
+      pool_slot:  5
+      pool_description: "Limit concurrent FHIR API calls"

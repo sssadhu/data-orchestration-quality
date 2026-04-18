@@ -1,0 +1,101 @@
+# soda/checks/staging_checks.yml
+# --------------------------------
+# SODA data quality checks for STAGING layer tables.
+# Run after every FHIR ingestion and Kafka load.
+# Failures block downstream ETL pipeline via Airflow branching.
+
+# How SODA works:
+#   - Each "check" defines an assertion on a table or column
+#   - SODA connects to Snowflake, runs the check, returns pass/warn/fail
+#   - Results sent to SODA Cloud for trending and alerting
+
+checks for STAGING.FHIR_CLAIM_RAW:
+
+  # ── Freshness ──────────────────────────────────────────────────────────
+  - freshness(LAST_UPDATED) < 2h:
+      name: Claims data freshness
+      warn: when > 1h
+      fail: when > 2h
+
+  # ── Volume ─────────────────────────────────────────────────────────────
+  - row_count > 0:
+      name: Claims table not empty
+
+  - row_count between 100 and 10000000:
+      name: Claims row count in expected range
+      warn: when < 500
+      fail: when < 100
+
+  # ── Completeness ───────────────────────────────────────────────────────
+  - missing_count(FHIR_ID) = 0:
+      name: No null FHIR IDs in claims
+
+  - missing_count(PATIENT_REF) = 0:
+      name: No null patient references
+
+  - missing_percent(TOTAL_VALUE) < 5:
+      name: Billed amount null rate below 5%
+      warn: when > 2
+      fail: when > 5
+
+  # ── Uniqueness ─────────────────────────────────────────────────────────
+  - duplicate_count(FHIR_ID) = 0:
+      name: No duplicate claim IDs
+
+  # ── Validity ───────────────────────────────────────────────────────────
+  - invalid_count(CLAIM_STATUS) = 0:
+      name: Claim status values are valid
+      valid values: [active, cancelled, entered-in-error, draft]
+
+  - min(TOTAL_VALUE) >= 0:
+      name: No negative billed amounts
+
+  - max(TOTAL_VALUE) < 10000000:
+      name: No unrealistic billed amounts (>$10M)
+      warn: when > 1000000
+
+
+checks for STAGING.FHIR_PATIENT_RAW:
+
+  - freshness(LAST_UPDATED) < 2h:
+      name: Patient data freshness
+
+  - row_count > 0:
+      name: Patient table not empty
+
+  - missing_count(FHIR_ID) = 0:
+      name: No null patient FHIR IDs
+
+  - duplicate_count(FHIR_ID) = 0:
+      name: No duplicate patient IDs
+
+  - missing_percent(BIRTH_DATE) < 10:
+      name: Birth date null rate below 10%
+
+  - invalid_count(GENDER) = 0:
+      name: Gender values are valid
+      valid values: [male, female, other, unknown]
+
+
+checks for STAGING.MEMBER_EVENTS_STREAM:
+
+  - freshness(_INGESTED_AT) < 1h:
+      name: Member events freshness (streaming SLA)
+      warn: when > 30m
+      fail: when > 1h
+
+  - row_count > 0:
+      name: Member events table has data
+
+  - missing_count(MEMBER_ID) = 0:
+      name: No null member IDs in events
+
+  - invalid_count(EVENT_TYPE) = 0:
+      name: Event types are valid
+      valid values: [ENROLLMENT, DISENROLLMENT, CHANGE, PLAN_SWITCH]
+
+  # Check for event processing lag (event_timestamp vs ingested_at)
+  - avg(DATEDIFF('minute', EVENT_TIMESTAMP, _INGESTED_AT)) < 60:
+      name: Average event processing lag under 60 minutes
+      warn: when > 30
+      fail: when > 60

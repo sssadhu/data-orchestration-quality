@@ -1,0 +1,30 @@
+# soda/profiles/soda_profiles.yml
+# ---------------------------------
+# SODA connection profiles for Snowflake.
+# Credentials injected via environment variables — never hardcoded.
+
+data_sources:
+  snowflake_prod:
+    type: snowflake
+    account:   ${SNOWFLAKE_ACCOUNT}
+    user:      ${SNOWFLAKE_USER}
+    password:  ${SNOWFLAKE_PASSWORD}      # or use private_key_path for key-pair
+    database:  ENTERPRISE_DB
+    warehouse: PIPELINE_WH
+    role:      SVC_PIPELINE_ROLE
+    session_parameters:
+      QUERY_TAG: "soda-quality-check"
+
+  snowflake_dev:
+    type: snowflake
+    account:   ${SNOWFLAKE_ACCOUNT}
+    user:      ${SNOWFLAKE_USER}
+    password:  ${SNOWFLAKE_PASSWORD}
+    database:  DEV_DB
+    warehouse: PIPELINE_WH
+    role:      DATA_ENGINEER
+
+soda_cloud:
+  host:     cloud.soda.io
+  api_key_id:     ${SODA_API_KEY_ID}
+  api_key_secret: ${SODA_API_KEY_SECRET}

@@ -1,0 +1,132 @@
+# soda/checks/integration_checks.yml
+# -------------------------------------
+# SODA quality checks for INTEGRATION layer (post-ETL).
+# Run after claims ETL MERGE completes.
+# Failures prevent DBT marts from being triggered.
+
+checks for INTEGRATION.CLAIMS_FACT:
+
+  # ── Freshness ──────────────────────────────────────────────────────────
+  - freshness(TRANSFORMED_AT) < 6h:
+      name: Claims fact table freshness
+      warn: when > 3h
+      fail: when > 6h
+
+  # ── Volume anomaly detection ───────────────────────────────────────────
+  - row_count between 1000 and 500000000:
+      name: Claims fact row count in expected range
+
+  # Detect sudden drop in daily claims (>30% drop is suspicious)
+  - change percent(row_count) < 30:
+      name: Daily claims count not dropping more than 30%
+      warn: when > 20
+      fail: when > 30
+
+  # ── Completeness ───────────────────────────────────────────────────────
+  - missing_count(CLAIM_ID) = 0:
+      name: No null claim IDs in fact table
+
+  - missing_count(MEMBER_ID) = 0:
+      name: No null member IDs in fact table
+
+  - missing_count(SERVICE_START_DT) = 0:
+      name: No null service start dates
+
+  - missing_percent(HCC_CODE) < 60:
+      name: HCC code coverage acceptable
+      warn: when > 40
+      fail: when > 60
+
+  # ── Business rules ─────────────────────────────────────────────────────
+  - min(BILLED_AMOUNT) >= 0:
+      name: No negative billed amounts in fact table
+
+  - invalid_count(CLAIM_STATUS) = 0:
+      name: Only active claims in fact table
+      valid values: [ACTIVE]
+
+  - invalid_count(CMS_PROGRAM) = 0:
+      name: CMS program values are valid
+      valid values: [MEDICARE, MEDICAID, UNKNOWN]
+
+  - invalid_count(RISK_CATEGORY) = 0:
+      name: Risk categories are valid
+      valid values: [HIGH, MEDIUM, LOW, NONE]
+
+  # ── Date integrity ─────────────────────────────────────────────────────
+  - max(SERVICE_START_DT) <= today:
+      name: No future-dated service start dates
+
+  - min(SERVICE_START_DT) >= date('2000-01-01'):
+      name: No unrealistically old service dates
+
+  # ── Referential integrity ──────────────────────────────────────────────
+  - missing_count(MEMBER_KEY) = 0:
+      name: All claims have a resolved member key
+      warn: when > 0    # warn if any unresolved, don't fail
+
+
+checks for INTEGRATION.DIM_MEMBER:
+
+  - row_count > 0:
+      name: Member dimension not empty
+
+  - missing_count(MEMBER_ID) = 0:
+      name: No null member IDs
+
+  - duplicate_count(MEMBER_ID) = 0:
+      name: Member IDs are unique in dimension
+
+  - missing_percent(DATE_OF_BIRTH) < 5:
+      name: Date of birth null rate acceptable
+
+  - invalid_count(CMS_PROGRAM) = 0:
+      name: CMS program valid in member dim
+      valid values: [MEDICARE, MEDICAID, UNKNOWN]
+
+
+---
+
+
+# soda/checks/access_checks.yml
+# --------------------------------
+# SODA quality checks for ACCESS layer (post-DBT marts).
+# Run after dbt_marts_pipeline completes.
+# These are consumer-facing tables — highest quality bar.
+
+checks for ACCESS.RISK_ADJUSTMENT_SUMMARY:
+
+  - freshness(REFRESHED_AT) < 8h:
+      name: Risk adjustment summary freshness
+      warn: when > 4h
+      fail: when > 8h
+
+  - row_count > 0:
+      name: Risk adjustment summary not empty
+
+  - missing_count(MEMBER_ID) = 0:
+      name: No null member IDs in RAF summary
+
+  - min(TOTAL_RAF_SCORE) >= 0:
+      name: No negative RAF scores
+
+  - max(TOTAL_RAF_SCORE) < 100:
+      name: No unrealistic RAF scores (>100)
+      warn: when > 20
+
+  - min(TOTAL_CLAIMS) >= 1:
+      name: Every member has at least 1 claim
+
+  - invalid_count(RISK_CATEGORY) = 0:
+      name: Risk categories valid in summary
+      valid values: [HIGH, MEDIUM, LOW]
+
+  - invalid_count(CMS_PROGRAM) = 0:
+      name: CMS programs valid in summary
+      valid values: [MEDICARE, MEDICAID]
+
+  # Distribution check — avg RAF shouldn't shift drastically day-over-day
+  - avg(TOTAL_RAF_SCORE) between 0.5 and 5.0:
+      name: Average RAF score in expected range
+      warn: when < 0.8 or > 4.0
+      fail: when < 0.5 or > 5.0
